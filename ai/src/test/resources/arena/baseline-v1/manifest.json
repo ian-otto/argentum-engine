@@ -1,0 +1,21 @@
+{
+ "version": "BASELINE-v1",
+ "engine": "8b512933e0b1ecb282efd666870af3cd8dbf6663",
+ "agent": "live",
+ "maxTurns": 50,
+ "timeoutSec": 900,
+ "sets": {
+  "warmup": {
+   "games": 5,
+   "sha256": "bb82bf5936bc7d4388263763088b3158c77dec70751c73def53fdcf905deca83"
+  },
+  "body": {
+   "games": 25,
+   "sha256": "a3653f5abff8be17770ae64002638eb9d1661c0d810b22398377bc242a090435"
+  },
+  "tail": {
+   "games": 10,
+   "sha256": "4d873b26ee60f6d39afd3b282f541b89d284356157b69d6f21e2aa3227ed7913"
+  }
+ }
+}
