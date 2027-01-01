@@ -1,0 +1,104 @@
+diff -ruN a/ai/src/main/kotlin/com/wingedsheep/ai/engine/AIPlayer.kt b/ai/src/main/kotlin/com/wingedsheep/ai/engine/AIPlayer.kt
+--- a/ai/src/main/kotlin/com/wingedsheep/ai/engine/AIPlayer.kt	2027-01-01 05:28:19.990644613 +0000
++++ b/ai/src/main/kotlin/com/wingedsheep/ai/engine/AIPlayer.kt	2027-01-01 05:28:19.993238997 +0000
+@@ -85,7 +85,10 @@
+      * ~148 ms per game of pure waste, and a cost a rollout would pay again on every one of the
+      * ~20-30 windows it crosses.
+      */
+-    fun chooseAction(state: GameState): GameAction {
++    fun chooseAction(state: GameState): GameAction =
++        com.wingedsheep.ai.engine.budget.DecisionProbe.time("action", state) { chooseActionUntimed(state) }
++
++    private fun chooseActionUntimed(state: GameState): GameAction {
+         if (useMeaningfulFilter && MeaningfulActionFilter.canAutoPassWithoutEnumerating(state, playerId, cardRegistry) &&
+             !wantsWindowItWouldAutoPass(state)
+         ) {
+@@ -147,7 +150,10 @@
+     /**
+      * Respond to a pending decision.
+      */
+-    fun respondToDecision(state: GameState, decision: PendingDecision): DecisionResponse = deciding {
++    fun respondToDecision(state: GameState, decision: PendingDecision): DecisionResponse =
++        com.wingedsheep.ai.engine.budget.DecisionProbe.time("decision", state) { respondUntimed(state, decision) }
++
++    private fun respondUntimed(state: GameState, decision: PendingDecision): DecisionResponse = deciding {
+         payAlone(state, decision) ?: responder.respond(state, decision, playerId)
+     }
+ 
+diff -ruN a/ai/src/main/kotlin/com/wingedsheep/ai/engine/budget/DecisionBudget.kt b/ai/src/main/kotlin/com/wingedsheep/ai/engine/budget/DecisionBudget.kt
+--- a/ai/src/main/kotlin/com/wingedsheep/ai/engine/budget/DecisionBudget.kt	2027-01-01 05:28:20.033503178 +0000
++++ b/ai/src/main/kotlin/com/wingedsheep/ai/engine/budget/DecisionBudget.kt	2027-01-01 05:28:20.039368459 +0000
+@@ -171,7 +171,9 @@
+     val combatDeadlineNanos: Long =
+         min(deadlineNanos, startNanos + allowances.combatSearchMillis * NANOS_PER_MILLI)
+ 
+-    fun expired(): Boolean = deadlineNanos != Long.MAX_VALUE && System.nanoTime() >= deadlineNanos
++    init { DecisionProbe.opened(this) }
++
++    fun expired(): Boolean = (deadlineNanos != Long.MAX_VALUE && System.nanoTime() >= deadlineNanos).also { if (it) DecisionProbe.hit() }
+ 
+     fun remainingMs(): Long =
+         if (deadlineNanos == Long.MAX_VALUE) Long.MAX_VALUE
+@@ -196,3 +198,22 @@
+             DecisionBudget(BudgetTier.NORMAL, SearchAllowances.LEGACY, UNBOUNDED_MILLIS)
+     }
+ }
++
++/** Bench only: one line per AI decision. Columns: see scripts/baseline-profile/decisions.py. */
++object DecisionProbe {
++    class Open { var hit = false; var tier = -1; var unrolled = 0; var candidates = 0; var searches = 0; var starved = 0; var maxPlayout = 0L; var maxBatch = 0L; var scoring = 0L }
++    private val current = ThreadLocal<Open?>()
++    private val out = System.getProperty("argentum.probe")?.let { java.io.File(it).bufferedWriter() }
++    fun opened(b: DecisionBudget) { current.get()?.let { if (b.tier.ordinal > it.tier) it.tier = b.tier.ordinal } }
++    fun hit() { current.get()?.hit = true }
++    fun open(): Open? = current.get()
++    fun <T> time(kind: String, state: com.wingedsheep.engine.state.GameState, block: () -> T): T {
++        if (out == null || current.get() != null) return block()
++        val o = Open(); current.set(o); val t0 = System.nanoTime()
++        try { return block() } finally {
++            current.set(null)
++            val ms = (System.nanoTime() - t0) / 1_000_000
++            synchronized(out) { out.write("$kind,$ms,${o.hit},${o.tier},${state.getBattlefield().size},${state.turnNumber},${Thread.currentThread().name},${o.searches},${o.starved},${o.candidates},${o.unrolled},${o.maxPlayout / 1_000_000},${o.maxBatch / 1_000_000},${o.scoring / 1_000_000}\n"); out.flush() }
++        }
++    }
++}
+diff -ruN a/ai/src/main/kotlin/com/wingedsheep/ai/engine/rollout/RolloutCandidateEvaluator.kt b/ai/src/main/kotlin/com/wingedsheep/ai/engine/rollout/RolloutCandidateEvaluator.kt
+--- a/ai/src/main/kotlin/com/wingedsheep/ai/engine/rollout/RolloutCandidateEvaluator.kt	2027-01-01 05:28:20.012134885 +0000
++++ b/ai/src/main/kotlin/com/wingedsheep/ai/engine/rollout/RolloutCandidateEvaluator.kt	2027-01-01 05:28:20.014690639 +0000
+@@ -114,6 +114,7 @@
+         var survivors = afterActions.indices.toList()
+         val rounds = max(1, ceilLog2(afterActions.size))
+         var spent = 0
++        val probe = com.wingedsheep.ai.engine.budget.DecisionProbe.open(); val probe0 = System.nanoTime()
+ 
+         while (survivors.isNotEmpty()) {
+             val remaining = playoutBudget - spent
+@@ -123,7 +124,9 @@
+             val perCandidate = max(1, remaining / (rounds * survivors.size))
+ 
+             for (index in survivors) {
++                val batch0 = System.nanoTime()
+                 repeat(perCandidate) {
++                    val run0 = System.nanoTime()
+                     val grid = consumed[index]++
+                     val determinization = grid % settings.determinizations
+                     val rollout = grid / settings.determinizations
+@@ -136,7 +139,9 @@
+                     )
+                     samples[index].add(value)
+                     spent++
++                    probe?.let { it.maxPlayout = maxOf(it.maxPlayout, System.nanoTime() - run0) }
+                 }
++                probe?.let { it.maxBatch = maxOf(it.maxBatch, System.nanoTime() - batch0) }
+                 // The safety stop, not the schedule. A healthy decision never reaches it; when it
+                 // does, every candidate already has a score from round one.
+                 if (budget.expired()) break
+@@ -148,6 +153,8 @@
+                 .take(max(1, survivors.size / 2))
+         }
+ 
++        probe?.let { o -> o.searches++; o.candidates += samples.size; val z = samples.count { it.count == 0 }; o.unrolled += z; if (z > 0) o.starved++; o.scoring += System.nanoTime() - probe0 }
++
+         // Back to raw evaluator units, with the baseline restored so the number stays on the scale
+         // every consumer above the leaf is written in — the pass comparison, the hold policy's
+         // timing delta, and a `CardAdvisor` returning `defaultScore + 2.0`. A candidate whose
