@@ -14,6 +14,7 @@ import com.wingedsheep.engine.state.components.identity.TextChanges
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.engine.state.components.battlefield.liveStaticAbilities
 import com.wingedsheep.engine.state.components.identity.functioningPrintedStatics
+import com.wingedsheep.engine.state.components.identity.printedStaticsHolders
 import com.wingedsheep.engine.state.manaAbilitySourceAllowed
 import com.wingedsheep.engine.core.CastSpell
 import com.wingedsheep.engine.core.AlternativeCostType
@@ -2140,7 +2141,7 @@ class CastPermissionUtils(
     ): List<com.wingedsheep.sdk.scripting.SpendAnyManaTypeForActivatedAbilities> {
         val result = mutableListOf<com.wingedsheep.sdk.scripting.SpendAnyManaTypeForActivatedAbilities>()
         val projected = state.projectedState
-        for (granterId in state.getBattlefield()) {
+        for (granterId in state.printedStaticsHolders(cardRegistry)) {
             for (ability in state.functioningPrintedStatics(granterId, cardRegistry)) {
                 val any = ability as? com.wingedsheep.sdk.scripting.SpendAnyManaTypeForActivatedAbilities ?: continue
                 val granterController = projected.getController(granterId) ?: continue
@@ -2385,7 +2386,7 @@ class CastPermissionUtils(
         state.forEachCommandZoneRule<com.wingedsheep.sdk.scripting.SpendAnyManaTypeForSpells> { source, owner, any ->
             if (owner == playerId) consider(source, any)
         }
-        for (granterId in state.getBattlefield()) {
+        for (granterId in state.printedStaticsHolders(cardRegistry)) {
             if (projected.getController(granterId) != playerId) continue
             for (ability in state.functioningPrintedStatics(granterId, cardRegistry)) {
                 if (ability is com.wingedsheep.sdk.scripting.SpendAnyManaTypeForSpells) consider(granterId, ability)

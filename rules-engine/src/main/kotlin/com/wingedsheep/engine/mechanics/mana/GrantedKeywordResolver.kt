@@ -218,7 +218,7 @@ class GrantedKeywordResolver(
             if (keyword != null && ability.keyword != keyword) continue
             if (applies(ability, grant.entityId, grant.entityId, spell)) accept(grant.entityId, ability, 0, grant)
         }
-        for (permanentId in state.abilitySources()) {
+        for (permanentId in state.projectedState.staticAbilityHolders(state, cardRegistry)) {
             val controllerId = state.projectedState.getController(permanentId)
                 ?: state.getEntity(permanentId)?.get<ControllerComponent>()?.playerId ?: continue
             for ((index, static) in state.functioningPrintedStatics(permanentId, cardRegistry).withIndex()) {

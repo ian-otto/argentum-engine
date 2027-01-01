@@ -3,6 +3,7 @@ import com.wingedsheep.engine.state.components.identity.TextChanges
 import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import com.wingedsheep.sdk.scripting.StaticAbility
 import com.wingedsheep.engine.state.components.identity.functioningPrintedStatics
+import com.wingedsheep.engine.state.components.identity.printedStaticsHolders
 import com.wingedsheep.engine.state.components.identity.functioningCardDefinition
 import com.wingedsheep.engine.mechanics.forEachStackStatic
 import com.wingedsheep.engine.state.components.battlefield.chosenCreatureOf
@@ -2829,7 +2830,7 @@ class CostCalculator(
                 AlternativeCastingCostGrant(ManaCost.ZERO, listOf(cost), grant.sourceId, grant.spellFilter)
             )
         }
-        for (entityId in state.getBattlefield()) {
+        for (entityId in state.printedStaticsHolders(cardRegistry)) {
             val container = state.getEntity(entityId) ?: continue
             for (ability in state.functioningPrintedStatics(entityId, cardRegistry)) {
                 if (ability is GrantAlternativeCastingCost) {

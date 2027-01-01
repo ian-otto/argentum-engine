@@ -2,6 +2,7 @@ package com.wingedsheep.engine.state.permissions
 
 import com.wingedsheep.engine.mechanics.GraveyardPlay
 import com.wingedsheep.engine.state.components.identity.functioningPrintedStatics
+import com.wingedsheep.engine.state.components.identity.printedStaticsHolders
 import com.wingedsheep.engine.handlers.ConditionEvaluator
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
@@ -138,7 +139,7 @@ internal object StaticMayPlayGrants {
     ): List<Pair<EntityId, MayPlayCardsFromExile>> {
         val grants = mutableListOf<Pair<EntityId, MayPlayCardsFromExile>>()
         val projected = state.projectedState
-        for (granterId in state.getBattlefield()) {
+        for (granterId in state.printedStaticsHolders(cardRegistry)) {
             if (projected.getController(granterId) != playerId) continue
             for (ability in state.functioningPrintedStatics(granterId, cardRegistry)) {
                 if (ability !is MayPlayCardsFromExile) continue
