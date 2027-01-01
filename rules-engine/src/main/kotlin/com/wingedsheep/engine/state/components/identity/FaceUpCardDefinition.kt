@@ -23,7 +23,7 @@ import com.wingedsheep.sdk.scripting.StaticAbility
 fun ComponentContainer.faceUpCardDefinition(cardRegistry: CardRegistry): CardDefinition? {
     if (has<FaceDownComponent>()) return null
     val card = get<CardComponent>() ?: return null
-    return cardRegistry.getCard(card.cardDefinitionId)
+    return cardRegistry.definitionOf(card)
 }
 
 /**

@@ -80,7 +80,7 @@ class StateTriggerPoller(
         for (permanentId in state.getBattlefield()) {
             val container = state.getEntity(permanentId) ?: continue
             val card = container.get<CardComponent>() ?: continue
-            val cardDef = cardRegistry.getCard(card.cardDefinitionId) ?: continue
+            val cardDef = cardRegistry.definitionOf(card) ?: continue
             // Fold in unlocked Room-face state triggers (CR 709.5) so a locked door's state
             // trigger stays inert until its door is unlocked (Promising Stairs).
             // A face-down permanent has no printed ability (CR 708.2), only what it was granted.

@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.registry
 
+import com.wingedsheep.engine.core.CardEntityFactory
+import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.sdk.core.ManaCost
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.TypeLine
@@ -9,6 +11,7 @@ import com.wingedsheep.sdk.model.CardFace
 import com.wingedsheep.sdk.model.CardLayout
 import com.wingedsheep.sdk.model.CharacteristicValue
 import com.wingedsheep.sdk.model.CreatureStats
+import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.model.ScryfallMetadata
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -63,6 +66,32 @@ class CardRegistryTest : FunSpec({
         overlay.getCard("Forest")?.name shouldBe "Forest"
         overlay.getCard("Nonexistent Card").shouldBeNull()
         overlay.hasCard("Forest") shouldBe true
+    }
+
+    test("a definition remembered on a card is the one a fresh lookup finds, whichever registry asks") {
+        val live = CardRegistry().apply { register(bear("Grizzly Bears", 5)) }
+        val overlay = CardRegistry(parent = live)
+        val card = CardEntityFactory.create(bear("Grizzly Bears", 5), EntityId.of("owner"))
+            .get<CardComponent>()!!
+        fun check(expected: Int?) = repeat(2) {
+            for (registry in listOf(live, overlay, live)) {
+                (registry.definitionOf(card) === registry.getCard(card.cardDefinitionId)) shouldBe true
+            }
+            power(overlay.definitionOf(card)) shouldBe expected?.let(CharacteristicValue::Fixed)
+        }
+
+        check(5)
+        live.register(bear("Grizzly Bears", 4))
+        check(4)
+        overlay.register(bear("Grizzly Bears", 2))
+        check(2)
+        overlay.clear()
+        check(4)
+        live.clear()
+        check(null)
+        live.register(bear("Grizzly Bears", 3))
+        check(3)
+        card shouldBe card.copy()
     }
 
     test("registering into an overlay never mutates the parent") {

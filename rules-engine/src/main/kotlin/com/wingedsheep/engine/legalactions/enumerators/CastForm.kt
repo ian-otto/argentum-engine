@@ -59,7 +59,7 @@ internal class CastForm(
  */
 internal fun castForms(context: EnumerationContext, cardId: EntityId, fromGraveyard: Boolean): List<CastForm> {
     val card = context.state.getEntity(cardId)?.get<CardComponent>() ?: return emptyList()
-    val definition = context.cardRegistry.getCard(card.cardDefinitionId)?.withCastingCostsOf(context.state, cardId)
+    val definition = context.cardRegistry.definitionOf(card)?.withCastingCostsOf(context.state, cardId)
     val faces: List<Int?> = when {
         definition == null -> listOf(null)
         else -> AlternativeFaceCasts.castFaceIndices(definition)

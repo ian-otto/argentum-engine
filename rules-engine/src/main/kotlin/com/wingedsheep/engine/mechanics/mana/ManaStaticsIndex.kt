@@ -215,7 +215,7 @@ class ManaStaticsIndex private constructor(
             for (permanentId in state.abilitySources()) {
                 val container = state.getEntity(permanentId) ?: continue
                 val card = container.get<CardComponent>() ?: continue
-                val cardDef = cardRegistry.getCard(card.cardDefinitionId) ?: continue
+                val cardDef = cardRegistry.definitionOf(card) ?: continue
                 val attachedTo = container.get<AttachedToComponent>()?.targetId
                 val faceDown = container.hasHiddenText
 

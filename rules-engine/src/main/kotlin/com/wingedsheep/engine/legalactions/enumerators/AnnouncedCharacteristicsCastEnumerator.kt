@@ -73,7 +73,7 @@ enum class CharacteristicsAnnouncement(val actionType: String) {
             fun visit(cards: List<EntityId>) {
                 for (id in cards) {
                     val card = state.getEntity(id)?.get<CardComponent>() ?: continue
-                    val printed = context.cardRegistry.getCard(card.cardDefinitionId) ?: continue
+                    val printed = context.cardRegistry.definitionOf(card) ?: continue
                     for (kind in entries) if (kind.offers(printed)) offered += kind
                 }
             }

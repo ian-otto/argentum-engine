@@ -29,7 +29,7 @@ internal fun abilitiesSharedByOthers(
             val entity = state.getEntity(id) ?: continue
             val card = entity.get<CardComponent>() ?: continue
             val shared = ownActivatedAbilities(
-                state, id, card, cardRegistry.getCard(card.cardDefinitionId), entity.get<ClassLevelComponent>()?.currentLevel
+                state, id, card, cardRegistry.definitionOf(card), entity.get<ClassLevelComponent>()?.currentLevel
             ).filter {
                 it.activateFromZone == Zone.BATTLEFIELD && it.restrictions.isNotEmpty() && LegalityKernel.anyPlayerMay(it)
             }

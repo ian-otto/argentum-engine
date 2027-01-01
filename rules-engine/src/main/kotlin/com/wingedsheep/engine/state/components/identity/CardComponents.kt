@@ -162,6 +162,10 @@ data class CardComponent(
     internal val printedNames: PrintedNames
         get() = cachedPrintedNames ?: PrintedNames(this).also { cachedPrintedNames = it }
 
+    /** What [com.wingedsheep.engine.registry.CardRegistry.definitionOf] last answered for this card. As harmless to race on. */
+    @kotlinx.serialization.Transient
+    internal var resolvedDefinition: com.wingedsheep.engine.registry.ResolvedDefinition? = null
+
     // Convenience accessors
     val isCreature: Boolean get() = typeLine.isCreature
     val isLand: Boolean get() = typeLine.isLand

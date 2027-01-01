@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.registry
 
+import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.sdk.core.TypeLine
 import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.scripting.CardNamePool
@@ -41,6 +42,8 @@ class CardRegistry(private val parent: CardRegistry? = null) {
     private val backFaceToFrontFace = mutableMapOf<String, String>()
     // Names of the meld cards some registered meld result is made of (CR 712.5)
     private val meldPartNames = mutableSetOf<String>()
+    // How often the entries have changed; see [edition].
+    private var registrations = 0
 
     /**
      * Register a single card definition.
@@ -50,6 +53,7 @@ class CardRegistry(private val parent: CardRegistry? = null) {
      * carries no further `backFace` pointer — it stands alone as the back-face identity.
      */
     fun register(card: CardDefinition) {
+        registrations++
         registerName(card.name, card)
         // Also register by name#collectorNumber for variants.
         // When setCode is present, use "Name#SetCode-CollectorNumber" to avoid collisions
@@ -120,6 +124,20 @@ class CardRegistry(private val parent: CardRegistry? = null) {
         }
         return parent?.getCard(name)
     }
+
+    /**
+     * [getCard] for the definition [card] names, remembered on the component: battlefield scans ask for
+     * the same few cards' over and over, and each lookup is a walk through the whole corpus' hash table.
+     */
+    fun definitionOf(card: CardComponent): CardDefinition? {
+        val edition = edition()
+        card.resolvedDefinition?.let { if (it.registry === this && it.edition == edition) return it.definition }
+        return getCard(card.cardDefinitionId)
+            .also { card.resolvedDefinition = ResolvedDefinition(this, edition, it) }
+    }
+
+    /** Changes with every registration here or in a [parent], which may change what [getCard] answers. */
+    private fun edition(): Int = registrations + (parent?.edition() ?: 0)
 
     /**
      * Look up a card by name, throwing if not found.
@@ -236,6 +254,7 @@ class CardRegistry(private val parent: CardRegistry? = null) {
      * Clear all registered cards.
      */
     fun clear() {
+        registrations++
         cardsByName.clear()
         lookup.clear()
         variantsByName.clear()
@@ -243,3 +262,6 @@ class CardRegistry(private val parent: CardRegistry? = null) {
         meldPartNames.clear()
     }
 }
+
+/** The [definition] a card had in [registry] at that [edition] of it, null when it had none. */
+internal class ResolvedDefinition(val registry: CardRegistry, val edition: Int, val definition: CardDefinition?)
