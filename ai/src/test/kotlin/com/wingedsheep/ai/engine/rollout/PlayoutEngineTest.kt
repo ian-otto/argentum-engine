@@ -86,6 +86,38 @@ class PlayoutEngineTest : ScenarioTestBase() {
             engine.run(state, playerId, seed = 42L, horizonPlayerTurns = 2, baseline = 0.0) shouldBe first
         }
 
+        test("the offers a playout stops at are the ones the full list starts with, and decide the same") {
+            val enumerator = com.wingedsheep.engine.core.EngineServices(cardRegistry).legalActionEnumerator
+            val policy = PlayoutPolicy(
+                CombatAdvisor(GameSimulator(cardRegistry), EvaluationWeights.DEFAULT.toEvaluator(), cardRegistry),
+            )
+            fun decideBothWays(state: GameState, playerId: EntityId): Pair<Int, Int> {
+                val mode = com.wingedsheep.engine.legalactions.EnumerationMode.ACTIONS_ONLY
+                val full = enumerator.enumerate(state, playerId, mode)
+                val staged = enumerator.enumerateUntilSettled(state, playerId, mode) { policy.settledBy(it, state, playerId) }
+                staged shouldBe full.filterNot { it.isManaAbility }.take(staged.size)
+                for (seed in 1L..16L) {
+                    val rng = com.wingedsheep.sdk.model.GameRng(seed)
+                    policy.decide(state, playerId, rng) { staged } shouldBe policy.decide(state, playerId, rng) { full }
+                }
+                return staged.size to full.count { !it.isManaAbility }
+            }
+
+            // A land in hand settles the window, so the creature spell is never priced.
+            val (withLand, playerId) = evenPosition()
+            val (stagedSize, fullSize) = decideBothWays(withLand, playerId)
+            fullSize shouldBeGreaterThan stagedSize
+
+            // With no land drop left everything but the mana abilities is offered.
+            val land = withLand.getHand(playerId).single {
+                withLand.getEntity(it)?.get<com.wingedsheep.engine.state.components.identity.CardComponent>()?.isLand == true
+            }
+            val played = ActionProcessor(cardRegistry)
+                .process(withLand, com.wingedsheep.engine.core.PlayLand(playerId, land)).result.state
+            val (stagedAfter, fullAfter) = decideBothWays(played, playerId)
+            stagedAfter shouldBe fullAfter
+        }
+
         test("different seeds explore different lines — the policy is genuinely stochastic") {
             val (state, playerId) = evenPosition()
             val engine = engineFor()

@@ -44,10 +44,14 @@ class LegalActionEnumerator(
     private val combatEnumerator = CombatEnumerator()
     private val mulliganEnumerator = MulliganEnumerator()
 
-    private val enumerators: List<ActionEnumerator> = listOf(
+    /** The first of [enumerators], up to and including the land drops. */
+    private val openingEnumerators: List<ActionEnumerator> = listOf(
         PassPriorityEnumerator(),
         PlayerActionEnumerator(),
         PlayLandEnumerator(),
+    )
+
+    private val laterEnumerators: List<ActionEnumerator> = listOf(
         MorphCastEnumerator(),
         CastSpellEnumerator(predicateEvaluator = predicateEvaluator),
         SneakCastEnumerator(),
@@ -77,6 +81,11 @@ class LegalActionEnumerator(
         ZoneActivatedAbilityEnumerator(Zone.STACK, predicateEvaluator = predicateEvaluator),
     )
 
+    private val enumerators: List<ActionEnumerator> = openingEnumerators + laterEnumerators
+
+    /** [laterEnumerators] without the one whose every offer is a mana ability. */
+    private val laterNonManaEnumerators: List<ActionEnumerator> = laterEnumerators.filter { it !is ManaAbilityEnumerator }
+
     /**
      * Enumerate all legal actions for the given player in the given state.
      *
@@ -90,6 +99,27 @@ class LegalActionEnumerator(
         state: GameState,
         playerId: EntityId,
         mode: EnumerationMode = EnumerationMode.FULL
+    ): List<LegalAction> = enumerate(state, playerId, mode, manaAbilities = true) { false }
+
+    /**
+     * [enumerate] for a caller that never activates a mana ability by itself and may not need every
+     * offer, such as an AI playout. Permanents' mana abilities are left out, and when [settled] says
+     * the opening offers (passing, special actions and land drops) are all it needs, only those are
+     * returned. The offers that are returned are exactly [enumerate]'s, in the same order.
+     */
+    fun enumerateUntilSettled(
+        state: GameState,
+        playerId: EntityId,
+        mode: EnumerationMode = EnumerationMode.ACTIONS_ONLY,
+        settled: (opening: List<LegalAction>) -> Boolean,
+    ): List<LegalAction> = enumerate(state, playerId, mode, manaAbilities = false, settled)
+
+    private inline fun enumerate(
+        state: GameState,
+        playerId: EntityId,
+        mode: EnumerationMode,
+        manaAbilities: Boolean,
+        settled: (opening: List<LegalAction>) -> Boolean,
     ): List<LegalAction> {
         // The game is over (CR 104.1): the processor refuses every action.
         if (state.gameOver) return emptyList()
@@ -121,7 +151,17 @@ class LegalActionEnumerator(
         }
 
         // Normal priority: enumerate all action categories
-        val offers = (enumerators.flatMap { it.enumerate(context) } + optionalPaymentOffers(context)).filter { offer ->
+        val opening = permitted(context, openingEnumerators.flatMap { it.enumerate(context) })
+        if (settled(opening)) return opening
+        val later = if (manaAbilities) laterEnumerators else laterNonManaEnumerators
+        return opening + permitted(context, later.flatMap { it.enumerate(context) } + optionalPaymentOffers(context))
+    }
+
+    /** [found] without the offers a rule withholds, and with the choices some of them need spelled out. Judges each offer by itself. */
+    private fun permitted(context: EnumerationContext, found: List<LegalAction>): List<LegalAction> {
+        val state = context.state
+        val forced = state.forcedPlayFor(context.playerId)
+        val offers = found.filter { offer ->
             val cast = offer.action as? com.wingedsheep.engine.core.CastSpell
             if (cast != null && context.castPermissionUtils.blockedByResolvedCastRestriction(
                     state, cast, staticRestrictionPresent = context.perSpellCastRestrictionPresent)

@@ -23,6 +23,7 @@ import com.wingedsheep.sdk.scripting.AdditionalManaForEntryCounters
 internal object AdditionalManaForCountersOffer {
 
     fun annotate(context: EnumerationContext, actions: List<LegalAction>, predicateEvaluator: PredicateEvaluator): List<LegalAction> {
+        if (actions.none { it.action is CastSpell }) return actions
         val state = context.state
         val playerId = context.playerId
         // Cheap gate: nothing to do unless the player controls a permanent printing the static.

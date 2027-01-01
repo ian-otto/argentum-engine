@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.legalactions
 
+import kotlin.LazyThreadSafetyMode.NONE
 import com.wingedsheep.engine.handlers.actions.spell.CastAdditionalCosts
 import com.wingedsheep.engine.handlers.actions.spell.CastZoneResolver
 import com.wingedsheep.engine.mechanics.GraveyardPlay
@@ -58,7 +59,7 @@ enum class EnumerationMode {
  * Shared precomputed state for a single enumeration pass.
  *
  * Cross-cutting values are computed lazily at most once. All enumerators
- * share this context, avoiding redundant computation.
+ * share this context, avoiding redundant computation. A pass runs on one thread, so the lazies don't lock.
  */
 class EnumerationContext(
     val state: GameState,
@@ -79,7 +80,7 @@ class EnumerationContext(
         conditionEvaluator, turnManager, mode, repriced = this,
     )
 
-    val reservedLife: Int by lazy {
+    val reservedLife: Int by lazy(NONE) {
         costCalculator.optionalCostPayments.sumOf { costCalculator.optionalModifier(state, it)?.optionalLifePayment ?: 0 }
     }
     /** Whether the caster can pay [amount] more life toward a spell they are casting. */
@@ -87,55 +88,55 @@ class EnumerationContext(
 
     val skipAutoTapPreview: Boolean get() = mode == EnumerationMode.ACTIONS_ONLY
     // Granted-keyword resolver (e.g., convoke granted by Eirdu via GrantKeywordToOwnSpells)
-    val grantedKeywordResolver by lazy { GrantedKeywordResolver(cardRegistry) }
+    val grantedKeywordResolver by lazy(NONE) { GrantedKeywordResolver(cardRegistry) }
     // Utility classes (lazy initialized)
-    val targetUtils by lazy { TargetEnumerationUtils(predicateEvaluator) }
-    val costUtils by lazy { CostEnumerationUtils(manaSolver, costCalculator, predicateEvaluator, cardRegistry) }
-    val castPermissionUtils by lazy { CastPermissionUtils(cardRegistry, predicateEvaluator, conditionEvaluator) }
+    val targetUtils by lazy(NONE) { TargetEnumerationUtils(predicateEvaluator) }
+    val costUtils by lazy(NONE) { CostEnumerationUtils(manaSolver, costCalculator, predicateEvaluator, cardRegistry) }
+    val castPermissionUtils by lazy(NONE) { CastPermissionUtils(cardRegistry, predicateEvaluator, conditionEvaluator) }
     // The one legality kernel the handlers' `validate` also asks, so what is offered is what is accepted.
-    val legality by lazy { LegalityKernel(cardRegistry, conditionEvaluator) }
+    val legality by lazy(NONE) { LegalityKernel(cardRegistry, conditionEvaluator) }
     /** The additional costs a cast owes, as its handler will charge them. */
-    val additionalCosts by lazy {
+    val additionalCosts by lazy(NONE) {
         CastAdditionalCosts(cardRegistry, costCalculator, CastZoneResolver(cardRegistry, conditionEvaluator, legality), predicateEvaluator)
     }
     // Special-action (CR 116.2) cost modification — plot, unlock, foretell ("plotting cards costs
     // {N} less"). Kept in lockstep with each action handler's own reducer.
-    val specialActionCostReducer by lazy { com.wingedsheep.engine.mechanics.mana.SpecialActionCostReducer(cardRegistry) }
+    val specialActionCostReducer by lazy(NONE) { com.wingedsheep.engine.mechanics.mana.SpecialActionCostReducer(cardRegistry) }
 
     // Projected state
-    val projected: ProjectedState by lazy { state.projectedState }
+    val projected: ProjectedState by lazy(NONE) { state.projectedState }
 
     // Battlefield permanents controlled by player (via projected state)
-    val battlefieldPermanents: List<EntityId> by lazy {
+    val battlefieldPermanents: List<EntityId> by lazy(NONE) {
         projected.getBattlefieldControlledBy(playerId)
     }
 
     // Both the mana and regular action menus need the same scan of other players' permanents.
-    val otherPlayersSharedAbilities: Map<EntityId, List<ActivatedAbility>> by lazy {
+    val otherPlayersSharedAbilities: Map<EntityId, List<ActivatedAbility>> by lazy(NONE) {
         abilitiesSharedByOthers(state, playerId, cardRegistry)
     }
 
     // Available mana sources (cached per enumeration pass — avoids redundant battlefield scans)
-    val availableManaSources: List<ManaSource> by lazy {
+    val availableManaSources: List<ManaSource> by lazy(NONE) {
         repriced?.availableManaSources ?: manaSolver.findAvailableManaSources(state, playerId)
     }
 
     // Mana-relevant battlefield statics (aura color overrides, mana-ability grants, tap bonuses).
     // Built once per pass instead of once per permanent being labelled — see ManaStaticsIndex.
-    val manaStatics: ManaStaticsIndex by lazy {
-        repriced?.manaStatics ?: ManaStaticsIndex.build(state, cardRegistry, conditionEvaluator)
+    val manaStatics: ManaStaticsIndex by lazy(NONE) {
+        repriced?.manaStatics ?: ManaStaticsIndex.of(state, cardRegistry, conditionEvaluator)
     }
 
     // Timing flags. CR 805.5a — on a shared team turn either teammate may take sorcery-speed
     // actions, so this is gated on the active *team*, not the single active player.
-    val canPlaySorcerySpeed: Boolean by lazy {
+    val canPlaySorcerySpeed: Boolean by lazy(NONE) {
         state.forcedPlayFor(playerId) != null ||
             (state.step.isMainPhase && state.stack.isEmpty() && state.isActiveTurnFor(playerId))
     }
 
     // Whether some land may be playable outside sorcery timing: a "cards you play" flash grant
     // (Scout's Warning). Cached so [landTimingAllows] stays O(1) in the common case.
-    private val landPlayFlashPresent: Boolean by lazy {
+    private val landPlayFlashPresent: Boolean by lazy(NONE) {
         com.wingedsheep.engine.mechanics.FlashTypeGrants.anyLandPlayFlash(state, playerId)
     }
 
@@ -144,7 +145,7 @@ class EnumerationContext(
      * True outside sorcery timing too while a flash grant may cover a land, so every PlayLand offer
      * also asks [landTimingAllows] about its own card.
      */
-    val canPlayLand: Boolean by lazy {
+    val canPlayLand: Boolean by lazy(NONE) {
         (canPlaySorcerySpeed || landPlayFlashPresent) && state.isActiveTurnFor(playerId) && castPermissionUtils.hasLandPlayLeft(state, playerId) &&
             // Worms of the Earth's "players can't play lands". Mirrored in PlayLandHandler: a
             // legal-action list that offers a land drop the handler will refuse is worse than
@@ -182,7 +183,7 @@ class EnumerationContext(
     // so [cantPlayLand] stays O(1) when none exists (the common case). The land-play mirror of
     // [perSpellCastRestrictionPresent], and it matters more here: land enumeration reaches every
     // card in hand on every priority pass and every AI/MCTS node.
-    private val filteredLandLockPresent: Boolean by lazy {
+    private val filteredLandLockPresent: Boolean by lazy(NONE) {
         state.bindingCastBans(playerId).any { it.includesLandPlays } ||
             com.wingedsheep.engine.legalactions.utils.LandDropUtils.anyFilteredLandLockPresent(state, cardRegistry)
     }
@@ -206,24 +207,24 @@ class EnumerationContext(
 
     // Cast restrictions — blanket, spell-independent locks (a Silence-style CantCastSpellsComponent
     // or a RestrictSpellsCastPerTurn per-turn limit). Cached once per enumeration pass.
-    val cantCastSpells: Boolean by lazy {
+    val cantCastSpells: Boolean by lazy(NONE) {
         repriced?.cantCastSpells ?: (state.bindingCastBans(playerId)
             .any { it.spellFilter == com.wingedsheep.sdk.scripting.GameObjectFilter.Any } ||
             castPermissionUtils.hasReachedSpellCastLimit(state, playerId))
     }
 
     // Loyalty-activation restriction (Revel in Silence etc.)
-    val cantActivateLoyaltyAbilities: Boolean by lazy {
+    val cantActivateLoyaltyAbilities: Boolean by lazy(NONE) {
         state.getEntity(playerId)?.has<CantActivateLoyaltyAbilitiesComponent>() == true
     }
 
     /** Candidates shared by land and spell permissions that say "from your graveyard". */
-    internal val graveyardForPlay: List<EntityId> by lazy { GraveyardPlay.cards(state, playerId) }
+    internal val graveyardForPlay: List<EntityId> by lazy(NONE) { GraveyardPlay.cards(state, playerId) }
 
     // Hand-scoped play restriction (Memory Vessel's "they can't play cards from their hand").
     // Blocks casting spells and playing lands from the hand zone only — cards in exile/graveyard
     // with a may-play permission are unaffected. Read by CastSpellEnumerator + PlayLandEnumerator.
-    val cantPlayCardsFromHand: Boolean by lazy {
+    val cantPlayCardsFromHand: Boolean by lazy(NONE) {
         state.getEntity(playerId)?.has<PlayerCantPlayFromHandComponent>() == true
     }
 
@@ -231,17 +232,17 @@ class EnumerationContext(
     // anywhere other than their hands"). The inverse of [cantPlayCardsFromHand]: blocks casts
     // from every zone EXCEPT the hand. Read by the non-hand CastFromZoneEnumerator to suppress
     // graveyard/exile/library-top/command-zone casts; hand casts stay available.
-    val restrictedToHandCasting: Boolean by lazy {
+    val restrictedToHandCasting: Boolean by lazy(NONE) {
         state.getEntity(playerId)?.has<CantCastFromNonHandZonesComponent>() == true
     }
 
-    internal val announcedCharacteristicsOffered: Set<com.wingedsheep.engine.legalactions.enumerators.CharacteristicsAnnouncement> by lazy {
+    internal val announcedCharacteristicsOffered: Set<com.wingedsheep.engine.legalactions.enumerators.CharacteristicsAnnouncement> by lazy(NONE) {
         com.wingedsheep.engine.legalactions.enumerators.CharacteristicsAnnouncement.offeredIn(this)
     }
 
     // Whether any per-spell cast restriction (Mana Maze, PlayersCantCastSpells) is in play at all —
     // a cheap guard so cantCastSpell() stays O(1) when none exists (the common case).
-    val perSpellCastRestrictionPresent: Boolean by lazy {
+    val perSpellCastRestrictionPresent: Boolean by lazy(NONE) {
         repriced?.perSpellCastRestrictionPresent ?: castPermissionUtils.anyPerSpellCastRestrictionPresent(state)
     }
 
@@ -268,7 +269,7 @@ class EnumerationContext(
     // variant in CastSpellEnumerator, distinct from [alternativeCastingCosts] so the player can
     // choose between this free cast and any Jodah-style alternative (CR 118.9a — only one
     // alternative cost can apply to a cast, and which one is the player's choice).
-    val freeCastPermissionAvailable: Boolean by lazy {
+    val freeCastPermissionAvailable: Boolean by lazy(NONE) {
         costCalculator.hasFreeCastPermission(state, playerId)
     }
 
@@ -356,8 +357,8 @@ class EnumerationContext(
         )
     }
 
-    private val grantsAssist by lazy { Assist.grants(state, playerId, cardRegistry).isNotEmpty() }
-    private val helperMana by lazy { Assist.reach(state, playerId, manaSolver) }
+    private val grantsAssist by lazy(NONE) { Assist.grants(state, playerId, cardRegistry).isNotEmpty() }
+    private val helperMana by lazy(NONE) { Assist.reach(state, playerId, manaSolver) }
 
     /** Only the spell being priced can contribute its printed assist to the offer. */
     fun assistReach(payment: SpellPaymentContext?): Int =
@@ -390,12 +391,12 @@ class EnumerationContext(
 
     // Alternative casting costs from battlefield permanents (e.g., Jodah's WUBRG, or Conspiracy
     // Unraveler's "collect evidence 10" in the grant's non-mana half).
-    val alternativeCastingCosts: List<CostCalculator.AlternativeCastingCostGrant> by lazy {
+    val alternativeCastingCosts: List<CostCalculator.AlternativeCastingCostGrant> by lazy(NONE) {
         costCalculator.findAlternativeCastingCosts(state, playerId)
     }
 
     // Cycling prevention
-    val cyclingPrevented by lazy {
+    val cyclingPrevented by lazy(NONE) {
         castPermissionUtils.isCyclingPrevented(state)
     }
 }

@@ -108,15 +108,11 @@ class PlayoutPolicy(
             ) to rng
         }
 
-        val candidates = (if (forced) legalActions else MeaningfulActionFilter.filterMeaningful(legalActions))
-            .filter { it.affordable && !it.isManaAbility }
-            // Charging a permanent already past its last threshold buys nothing — the real
-            // decision sets it aside for the same reason ([CounterThresholds.idle]).
-            .filter { forced || !CounterThresholds.idle(state, it.action, intents) }
+        val candidates = candidates(state, legalActions, forced)
         if (candidates.isEmpty()) return PassPriority(playerId) to rng
 
         // Lands are free and never wrong.
-        candidates.firstOrNull { it.actionType == "PlayLand" }?.let { return it.action to rng }
+        landDrop(candidates)?.let { return it.action to rng }
 
         // Passing competes with the candidates rather than being decided separately: on our own
         // main phase a creature or a removal spell outscores it, on the opponent's turn most
@@ -144,6 +140,29 @@ class PlayoutPolicy(
         // so whether a line kept its main phase came down to the draw rather than the position.
         // A read of the offer's candidates, not a simulation.
         return SelectionCostPayment.withPlainCosts(state, chosen, targeted, intents) to xRng
+    }
+
+    /** The offers worth weighing: affordable, not a mana ability, and doing something. */
+    private fun candidates(state: GameState, legalActions: List<LegalAction>, forced: Boolean): List<LegalAction> =
+        (if (forced) legalActions else MeaningfulActionFilter.filterMeaningful(legalActions))
+            .filter { it.affordable && !it.isManaAbility }
+            // Charging a permanent already past its last threshold buys nothing — the real
+            // decision sets it aside for the same reason ([CounterThresholds.idle]).
+            .filter { forced || !CounterThresholds.idle(state, it.action, intents) }
+
+    private fun landDrop(candidates: List<LegalAction>): LegalAction? =
+        candidates.firstOrNull { it.actionType == "PlayLand" }
+
+    /**
+     * Whether [decide] takes a land drop among [opening], the first of the offers it would be given,
+     * whatever offers follow. Lets the caller stop enumerating: see
+     * [com.wingedsheep.engine.legalactions.LegalActionEnumerator.enumerateUntilSettled].
+     */
+    fun settledBy(opening: List<LegalAction>, state: GameState, playerId: EntityId): Boolean {
+        if (opening.none { it.actionType == "PlayLand" }) return false
+        val forced = state.pendingDecision is com.wingedsheep.engine.core.PlayCardDecision
+        val window = if (forced) opening else MeaningfulActionFilter.actionsForWindow(state, playerId, opening)
+        return landDrop(candidates(state, window, forced)) != null
     }
 
     /**

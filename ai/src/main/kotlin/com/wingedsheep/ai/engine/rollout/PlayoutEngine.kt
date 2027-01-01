@@ -112,7 +112,7 @@ class PlayoutEngine(
             if (decision != null) {
                 val response = if (decision is com.wingedsheep.engine.core.PlayCardDecision) {
                     val (play, nextRng) = policy.decide(state, decision.playerId, rng) {
-                        enumerator.enumerate(state, decision.playerId, EnumerationMode.ACTIONS_ONLY)
+                        offers(state, decision.playerId)
                     }
                     rng = nextRng
                     com.wingedsheep.engine.core.PlayCardResponse(decision.id, play)
@@ -126,7 +126,7 @@ class PlayoutEngine(
 
             val priorityPlayer = state.priorityPlayerId ?: break
             val (action, nextRng) = policy.decide(state, priorityPlayer, rng) {
-                enumerator.enumerate(state, priorityPlayer, EnumerationMode.ACTIONS_ONLY)
+                offers(state, priorityPlayer)
             }
             rng = nextRng
 
@@ -147,6 +147,12 @@ class PlayoutEngine(
 
         return WinProbability.terminalValue(state, playerId) ?: leafValue(state, playerId, baseline)
     }
+
+    /** What [playerId] can do, as far as [policy] reads it. */
+    private fun offers(state: GameState, playerId: EntityId) =
+        enumerator.enumerateUntilSettled(state, playerId, EnumerationMode.ACTIONS_ONLY) { opening ->
+            policy.settledBy(opening, state, playerId)
+        }
 
     /**
      * The horizon leaf: how far the playout moved the static evaluation, squashed into probability
