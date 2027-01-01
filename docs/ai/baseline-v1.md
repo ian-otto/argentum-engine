@@ -36,8 +36,9 @@ sent, so a replay starts as the same game. Games were drawn with a fixed random 
 most once per set and each opponent at most twice. Candidate decks (`candN`) are evolved 60-card-plus lists;
 `refN` are the opponents they were tested against.
 
-**Report `body` and `tail` separately.** On that worker, games over 300 s were 3.5% of games but 45% of
-game-thread time. An average over the two sets is not an average over the real workload.
+**Report `body` and `tail` separately.** Over the worker's first 3,320 attempts, those over 300 s were 3.4% of
+attempts but 35% of game-thread time. An average over the two sets is not an average over the real workload: to
+estimate the effect on a worker, weight the change in time by about 65% for `body` and 35% for `tail`.
 
 ## Metrics
 
