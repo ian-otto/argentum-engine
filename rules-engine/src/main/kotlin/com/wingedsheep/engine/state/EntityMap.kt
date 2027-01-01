@@ -23,7 +23,7 @@ internal class EntityMap private constructor(
     private val ids: Array<EntityId?>,
     /** The entry for each of [ids]. Kept as entries so walking the map allocates nothing per entity. */
     private val slots: Array<Map.Entry<EntityId, ComponentContainer>?>,
-    /** Open-addressed hash index with a power-of-two length: position in [ids] plus one, 0 when free. */
+    /** Finds an id's position in [ids]; see [indexOf]. */
     private val index: IntArray,
 ) : AbstractMap<EntityId, ComponentContainer>() {
 
@@ -180,15 +180,28 @@ internal class EntityMap private constructor(
         /** Where [id] is in [ids] according to their [index], or -1. */
         internal fun positionOf(id: EntityId, ids: Array<EntityId?>, index: IntArray): Int {
             val mask = index.size - 1
-            var slot = hash(id) and mask
+            val hash = hash(id)
+            var slot = hash and mask
             while (true) {
-                val at = index[slot] - 1
-                if (at < 0 || ids[at]!!.value == id.value) return at
+                val entry = index[slot]
+                if (entry == 0) return -1
+                // Only an id with the same hash bits is worth fetching to compare.
+                if ((entry xor hash) and HASH_BITS == 0) {
+                    val at = (entry and POSITION_BITS) - 1
+                    if (ids[at]!!.value == id.value) return at
+                }
                 slot = (slot + 1) and mask
             }
         }
 
-        /** An index over [ids], at most half full and with room to grow. */
+        /** The low bits of an index entry: a position plus one. The rest are the high bits of the id's hash. */
+        private const val POSITION_BITS = 0xFFFFF
+        private const val HASH_BITS = POSITION_BITS.inv()
+
+        /**
+         * An open-addressed hash index over [ids], a power of two long, at most half full and with
+         * room to grow. An entry is 0 when free, else [POSITION_BITS] and [HASH_BITS].
+         */
         internal fun indexOf(ids: Array<EntityId?>): IntArray {
             val index = IntArray(Integer.highestOneBit(maxOf(ids.size, 4)) * 4)
             for (at in ids.indices) insert(index, ids[at]!!, at)
@@ -199,7 +212,8 @@ internal class EntityMap private constructor(
             val mask = index.size - 1
             var slot = hash(id) and mask
             while (index[slot] != 0) slot = (slot + 1) and mask
-            index[slot] = at + 1
+            check(at < POSITION_BITS) { "Too many entities" }
+            index[slot] = (at + 1) or (hash(id) and HASH_BITS)
         }
     }
 }
