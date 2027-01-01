@@ -8,10 +8,14 @@ It measures the legacy wall-clock-limited mode. Fixed-effort replay (REPLAY-v1) 
 don't compare numbers between the two.
 
 ```bash
-scripts/baseline-v1 --out "$PWD/build/baseline/run1" --threads 5 --sets body,tail
+scripts/baseline-v1 --out "$PWD/build/baseline/run1" --threads 5 --sets body,body,tail
 ```
 
-Each run needs a new `--out` directory. The results are in its `summary.json`, one entry per set and repeat.
+Each run needs a new `--out` directory. The results are in its `summary.json`, one entry per set played.
+
+Every run first plays the warm-up games and then the whole `body` set once without counting it (`"counted": false`
+in the summary). The JIT needs that long: with 5 games at a time, the first pass over `body` took about 35% longer
+than the second one in the same JVM. A distributed worker's JVM runs for hours, so only warm numbers describe it.
 
 ## Workload
 
@@ -43,15 +47,16 @@ game-thread time. An average over the two sets is not an average over the real w
 - **`cpuSec`**: CPU used by the whole engine JVM during the set, including GC and JIT threads.
 - Attempted, completed, timed-out, otherwise incomplete and failed games are counted separately. Only
   completed games count towards the rate; the time of all of them does.
-- `startupAndWarmupSec` covers Gradle, JVM start, registry loading and the warm-up games. It is not part of
-  any rate.
+- `startupAndWarmupGamesSec` covers Gradle, JVM start, registry loading and the warm-up games. It is not part
+  of any rate.
 
 ## Reading a comparison
 
-- Games are **not repeatable** in this mode. A decision stops at a wall-clock limit, so a faster or idler
-  machine searches further and can choose a different move. Two runs of the same build start identically and
-  then drift apart, which changes game length. Repeat runs and compare totals, not single games.
-- For the same reason a faster engine gains less here than its speedup: where a decision hits its limit, it
+- Games are **not guaranteed to repeat** in this mode. A decision stops at a wall-clock limit, so a faster or
+  idler machine can search further and choose a different move. Most `body` games do repeat exactly, because few
+  of their decisions reach a limit; `tail` games often don't, and then their length changes. Compare
+  `actionStreamHash` (the last field of each row in `engine/finished.jsonl`) to see which games stayed the same.
+- For the same reason a faster engine can gain less here than its speedup: where a decision hits its limit, it
   searches more instead of finishing sooner.
 - Run the two builds side by side or alternating, with the same threads, heap and JVM flags, and say what
   else the host was doing.

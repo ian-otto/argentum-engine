@@ -5,7 +5,8 @@
     scripts/baseline-v1 --out /abs/run2 --threads 5 --sets body,tail --jvm-args=-XX:+UseParallelGC
 
 Uses match-series feed mode, the path the distributed worker runs: start the JVM, play the warm-up
-games, then feed each set and time it once every warm-up game is done. Reads the fixtures in
+games and then the whole body set once uncounted, and only then feed and time each set. The JIT needs
+that long: a first pass over the body set runs about a quarter slower than a second one. Reads the fixtures in
 ai/src/test/resources/arena/baseline-v1 and refuses to run if they don't match manifest.json.
 See docs/ai/baseline-v1.md.
 """
@@ -74,8 +75,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, type=Path, help="new directory for this run (absolute)")
     ap.add_argument("--threads", type=int, default=1, help="concurrent games")
-    ap.add_argument("--sets", default="body", help="comma-separated: body, tail")
-    ap.add_argument("--repeats", type=int, default=1, help="times to play the sets in this JVM")
+    ap.add_argument("--sets", default="body", help="comma-separated, in playing order: body, tail; a set may be listed twice")
+    ap.add_argument("--repeats", type=int, default=1, help="times to play the list of sets in this JVM")
     ap.add_argument("--heap", default="5g")
     ap.add_argument("--jvm-args", default="")
     ap.add_argument("--commit", help="engine revision to record (default: git HEAD)")
@@ -83,7 +84,8 @@ def main():
                     help="use ./gradlew only where nothing else builds, such as in a container")
     a = ap.parse_args()
     manifest = json.loads((FIXTURES / "manifest.json").read_text())
-    warmup, sets = load("warmup", manifest), {n: load(n, manifest) for n in a.sets.split(",")}
+    warmup, body = load("warmup", manifest), load("body", manifest)
+    rounds = [("body", body, False)] + [(n, load(n, manifest), True) for n in a.sets.split(",")] * a.repeats
     out = a.out.resolve()
     (out / "feed").mkdir(parents=True)  # fails on an existing run: outputs are never mixed
     spec, finished = out / "feed-spec.json", out / "engine/finished.jsonl"
@@ -127,17 +129,16 @@ def main():
                                             text=True, check=True).stdout.strip(),
         "host": {"cpu": next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?"),
                  "logicalCpus": os.cpu_count(), "kernel": platform.release()},
-        "startupAndWarmupSec": round(time.monotonic() - started, 1), "rounds": [],
+        "startupAndWarmupGamesSec": round(time.monotonic() - started, 1), "rounds": [],
     }
-    for r in range(1, a.repeats + 1):
-        for name, games in sets.items():
-            load0 = os.getloadavg()[0]
-            lines, wall, cpu = play([{**g, "gameId": f"{g['gameId']}-r{r}"} for g in games])
-            s = {"set": name, "round": r, "loadAvg": [round(load0, 1), round(os.getloadavg()[0], 1)],
-                 **summarise(lines, wall, cpu, a.threads)}
-            result["rounds"].append(s)
-            (out / "summary.json").write_text(json.dumps(result, indent=1) + "\n")
-            print(json.dumps(s), flush=True)
+    for r, (name, games, counted) in enumerate(rounds):
+        load0 = os.getloadavg()[0]
+        lines, wall, cpu = play([{**g, "gameId": f"{g['gameId']}-r{r}"} for g in games])
+        s = {"set": name, "round": r, "counted": counted, "loadAvg": [round(load0, 1), round(os.getloadavg()[0], 1)],
+             **summarise(lines, wall, cpu, a.threads)}
+        result["rounds"].append(s)
+        (out / "summary.json").write_text(json.dumps(result, indent=1) + "\n")
+        print(json.dumps(s), flush=True)
     (out / "feed/CLOSE").touch()
     proc.wait(timeout=120)
 
