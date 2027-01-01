@@ -814,6 +814,16 @@ data class GameState(
     @Volatile
     internal var knownManaSources: com.wingedsheep.engine.mechanics.mana.KnownManaSources? = null
 
+    /** What [com.wingedsheep.engine.mechanics.mana.ManaStaticsIndex.of] has indexed in this state. */
+    @kotlinx.serialization.Transient
+    @Volatile
+    internal var knownManaStatics: com.wingedsheep.engine.mechanics.mana.KnownManaStatics? = null
+
+    /** The mana abilities [com.wingedsheep.engine.mechanics.mana.ManaSolver] has to weigh one by one in this state. */
+    @kotlinx.serialization.Transient
+    @Volatile
+    internal var knownExplicitManaAbilities: com.wingedsheep.engine.mechanics.mana.KnownExplicitManaAbilities? = null
+
     @kotlinx.serialization.Transient
     @Volatile
     private var cachedGlobalTextChanges: List<com.wingedsheep.engine.state.components.identity.TextReplacement>? = null

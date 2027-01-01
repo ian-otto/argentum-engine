@@ -1870,7 +1870,7 @@ class ManaSolver private constructor(
         // Building eagerly would charge a battlefield walk to exactly the calls that used to do no
         // scanning whatsoever — measurably the wrong trade in a benchmark full of tapped-out
         // windows. NONE is safe because a solve never leaves the calling thread.
-        val manaStatics by lazy(LazyThreadSafetyMode.NONE) { ManaStaticsIndex.build(state, cardRegistry, conditionEvaluator) }
+        val manaStatics by lazy(LazyThreadSafetyMode.NONE) { ManaStaticsIndex.of(state, cardRegistry, conditionEvaluator) }
         // Apply the ability controller's replacement to the output after tap-specific rules.
         // Reuse the effect rewriter so amounts, restrictions, riders, and colorless units survive.
         val productionRule by lazy(LazyThreadSafetyMode.NONE) {
@@ -3808,37 +3808,74 @@ class ManaSolver private constructor(
             found += LifeFundedMana(lifeCost, TapPermanentsBonusMana(colorlessMana = amount), Int.MAX_VALUE)
         }
 
-        // The statics and grants are looked up only once a permanent turns out to have abilities at all.
-        val projected = state.projectedState
-        val manaStatics by lazy(LazyThreadSafetyMode.NONE) { ManaStaticsIndex.build(state, cardRegistry, conditionEvaluator) }
-        val runtimeGrants = runtimeGrantedManaAbilities(state)
-        val gate = manaActivationGate(state, playerId)
-        val shared = abilitiesSharedByOthers(state, playerId, cardRegistry)
-        for (entityId in projected.getBattlefieldControlledBy(playerId) + shared.keys) {
-            val container = state.getEntity(entityId) ?: continue
-            if (container.hasHiddenText) continue
-            val card = container.get<CardComponent>() ?: continue
-            val sharedAbilities = shared[entityId]
-            val own = if (projected.hasLostManaAbilities(entityId)) emptyList()
-                else sharedAbilities ?: cardRegistry.getCard(card.cardDefinitionId)?.script?.activatedAbilities.orEmpty()
-                    .withTextChangesOf(state, entityId)
-            val abilities = if (sharedAbilities != null) own
-                else own + getStaticGrantedManaAbilities(entityId, state, manaStatics) + runtimeGrants[entityId].orEmpty()
-            for (ability in abilities) {
-                if (!ability.isManaAbility || ability.activateFromZone != Zone.BATTLEFIELD || !isLifeOnly(ability.cost)) continue
-                if (!gate.allows(entityId, false) || !usableDuringPayment(state, playerId, entityId, ability)) continue
-                // An extra sacrifice must be selected by an explicit activation.
-                if (ManaSymbolCosts.activation(state, ability.cost) !== ability.cost) continue
-                val life = ManaAbilityLifeCost.total(state, entityId, ability, playerId, predicateEvaluator)
-                if (life <= 0 || !state.canPayLife(playerId, life, LifePaymentPurpose.ACTIVATE_ABILITY)) continue
-                val mana = manaProducedByEffect(ability.effect, spellContext)
-                if (mana.totalMana <= 0) continue
-                found += LifeFundedMana(life, mana, if (ability.restrictions.isEmpty()) Int.MAX_VALUE else 1)
-            }
+        val gate by lazy(LazyThreadSafetyMode.NONE) { manaActivationGate(state, playerId) }
+        for ((entityId, ability) in explicitManaAbilities(state, playerId)) {
+            if (!isLifeOnly(ability.cost)) continue
+            if (!gate.allows(entityId, false) || !usableDuringPayment(state, playerId, entityId, ability)) continue
+            // An extra sacrifice must be selected by an explicit activation.
+            if (ManaSymbolCosts.activation(state, ability.cost) !== ability.cost) continue
+            val life = ManaAbilityLifeCost.total(state, entityId, ability, playerId, predicateEvaluator)
+            if (life <= 0 || !state.canPayLife(playerId, life, LifePaymentPurpose.ACTIVATE_ABILITY)) continue
+            val mana = manaProducedByEffect(ability.effect, spellContext)
+            if (mana.totalMana <= 0) continue
+            found += LifeFundedMana(life, mana, if (ability.restrictions.isEmpty()) Int.MAX_VALUE else 1)
         }
         return found.groupBy { it.life to it.mana }.values.map { alike ->
             alike.first().copy(uses = alike.sumOf { it.uses.toLong() }.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         }
+    }
+
+    /**
+     * The battlefield mana abilities [playerId] may be able to activate that no other tally covers:
+     * those paid with life alone ([lifeFundedMana]) and those [calculateExplicitActivationBonusMana]
+     * weighs. Whether one can be activated now is the caller's question. Found once per state: a
+     * board seldom has any, and every cost that can't be paid asks.
+     */
+    private fun explicitManaAbilities(state: GameState, playerId: EntityId): List<Pair<EntityId, ActivatedAbility>> {
+        val known = state.knownExplicitManaAbilities?.find(this, playerId)
+        if (known != null && !ProjectionReuse.verify) return known
+        val found = searchExplicitManaAbilities(state, playerId)
+        if (known != null) {
+            check(found == known) { "Reused mana abilities that no longer hold:\n$known\nfound afresh:\n$found" }
+            return known
+        }
+        state.knownExplicitManaAbilities =
+            KnownExplicitManaAbilities(this, playerId, found, state.knownExplicitManaAbilities)
+        return found
+    }
+
+    private fun searchExplicitManaAbilities(state: GameState, playerId: EntityId): List<Pair<EntityId, ActivatedAbility>> {
+        val found = mutableListOf<Pair<EntityId, ActivatedAbility>>()
+        val projected = state.projectedState
+        val manaStatics = ManaStaticsIndex.of(state, cardRegistry, conditionEvaluator)
+        val runtimeGrants = runtimeGrantedManaAbilities(state)
+        // "Any player may activate this ability" on another player's permanent (Mana Cache) pays too.
+        val shared = abilitiesSharedByOthers(state, playerId, cardRegistry)
+        for (entityId in projected.getBattlefieldControlledBy(playerId) + shared.keys) {
+            val container = state.getEntity(entityId) ?: continue
+            // Face-down permanents have no abilities (CR 708.2).
+            if (container.hasHiddenText) continue
+            val card = container.get<CardComponent>() ?: continue
+
+            val sharedAbilities = shared[entityId]
+            val ownAbilities = if (projected.hasLostManaAbilities(entityId)) emptyList()
+                else sharedAbilities ?: cardRegistry.definitionOf(card)?.script?.activatedAbilities.orEmpty()
+                    .withTextChangesOf(state, entityId)
+            val abilities = if (sharedAbilities != null) ownAbilities
+                else ownAbilities + getStaticGrantedManaAbilities(entityId, state, manaStatics) +
+                    runtimeGrants[entityId].orEmpty()
+
+            for (ability in abilities) {
+                if (!ability.isManaAbility || ability.activateFromZone != Zone.BATTLEFIELD) continue
+                val cost = ability.cost
+                // A mana sub-cost would recurse straight back into canPay, and its net production
+                // is ambiguous anyway — the same call the tap+SacrificeSelf helper makes.
+                if (isLifeOnly(cost) || (!manaAbilityIsAlreadyCounted(cost) && !costHasManaSubCost(cost))) {
+                    found += entityId to ability
+                }
+            }
+        }
+        return found
     }
 
     /** Whether [cost] is paid with life and nothing else. */
@@ -4024,43 +4061,19 @@ class ManaSolver private constructor(
         spellContext: SpellPaymentContext? = null,
         includeHand: Boolean = true,
     ): TapPermanentsBonusMana {
-        val projected = state.projectedState
-        val manaStatics = ManaStaticsIndex.build(state, cardRegistry, conditionEvaluator)
-        val runtimeGrants = runtimeGrantedManaAbilities(state)
         var total = TapPermanentsBonusMana()
         val landsCounted = mutableSetOf<EntityId>()
 
-        val gate = manaActivationGate(state, playerId)
-        // "Any player may activate this ability" on another player's permanent (Mana Cache) pays too.
-        val shared = abilitiesSharedByOthers(state, playerId, cardRegistry)
-        for (entityId in projected.getBattlefieldControlledBy(playerId) + shared.keys) {
-            val container = state.getEntity(entityId) ?: continue
-            // Face-down permanents have no abilities (CR 708.2).
-            if (container.hasHiddenText) continue
-            val card = container.get<CardComponent>() ?: continue
+        val gate by lazy(LazyThreadSafetyMode.NONE) { manaActivationGate(state, playerId) }
+        for ((entityId, ability) in explicitManaAbilities(state, playerId)) {
+            val cost = ability.cost
+            if (manaAbilityIsAlreadyCounted(cost)) continue
+            if (!gate.allows(entityId, cost.hasTapCost())) continue
+            if (!usableDuringPayment(state, playerId, entityId, ability)) continue
+            if (!nonManaAbilityCostIsPayable(state, playerId, entityId, cost)) continue
 
-            val sharedAbilities = shared[entityId]
-            val ownAbilities = if (projected.hasLostManaAbilities(entityId)) emptyList()
-                else sharedAbilities ?: cardRegistry.getCard(card.cardDefinitionId)?.script?.activatedAbilities.orEmpty()
-                    .withTextChangesOf(state, entityId)
-            val abilities = if (sharedAbilities != null) ownAbilities
-                else ownAbilities + getStaticGrantedManaAbilities(entityId, state, manaStatics) +
-                    runtimeGrants[entityId].orEmpty()
-
-            for (ability in abilities) {
-                if (!ability.isManaAbility || ability.activateFromZone != Zone.BATTLEFIELD) continue
-                val cost = ability.cost
-                if (!gate.allows(entityId, cost.hasTapCost())) continue
-                if (manaAbilityIsAlreadyCounted(cost)) continue
-                // A mana sub-cost would recurse straight back into canPay, and its net production
-                // is ambiguous anyway — the same call the tap+SacrificeSelf helper makes.
-                if (costHasManaSubCost(cost)) continue
-                if (!usableDuringPayment(state, playerId, entityId, ability)) continue
-                if (!nonManaAbilityCostIsPayable(state, playerId, entityId, cost)) continue
-
-                total += manaProducedByEffect(ability.effect, spellContext)
-                total += manaFromSacrificedLands(state, playerId, ability, landsCounted)
-            }
+            total += manaProducedByEffect(ability.effect, spellContext)
+            total += manaFromSacrificedLands(state, playerId, ability, landsCounted)
         }
 
         // Mana abilities that function from the hand or graveyard (CR 113.6m; still mana abilities,
@@ -4168,7 +4181,7 @@ class ManaSolver private constructor(
         for (zone in ManaPaymentWindow.OFF_BATTLEFIELD_MANA_ZONES) for (entityId in state.getZone(ZoneKey(playerId, zone))) {
             if (state.projectedState.hasLostAbilitiesInGraveyard(entityId)) continue
             val card = state.getEntity(entityId)?.get<CardComponent>() ?: continue
-            val abilities = cardRegistry.getCard(card.cardDefinitionId)?.script?.activatedAbilities ?: continue
+            val abilities = cardRegistry.definitionOf(card)?.script?.activatedAbilities ?: continue
             for (ability in abilities) {
                 if (!ability.isManaAbility || ability.activateFromZone != zone) continue
                 val parts = (ability.cost as? AbilityCost.Composite)?.costs ?: continue
